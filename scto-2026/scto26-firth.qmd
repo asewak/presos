@@ -1,0 +1,415 @@
+---
+title: "Firth logistic regression"
+subtitle: "Handling separation and rare events in small trials"
+author: "Ainesh Sewak"
+format: ctupres-revealjs
+footer: |
+        Tutorial: [SCTO Statistics & Methodology platform](https://swissclinicaltrialorganisation.github.io/stats_platform/firth.html) --
+        Code on [GitHub](https://github.com/SwissClinicalTrialOrganisation/stats_platform/blob/main/firth.qmd)
+chalkboard: false
+self-contained: true
+---
+
+```{r}
+#| label: setup
+#| include: false
+knitr::opts_chunk$set(message = FALSE, warning = FALSE, fig.align = "center",
+                      dev = "ragg_png", dpi = 150)
+
+library(ggplot2)
+library(data.table)
+library(knitr)
+library(kableExtra)
+library(brglm2)
+library(logistf)
+library(detectseparation)
+library(patchwork)
+
+source("firth/firth_plots.R")   # simulation figures (plots1, plots2)
+source("firth/lik_helpers.R")   # likelihood helpers, unibeGreenS colour
+
+# example data: 50 subjects, x = treatment (1) vs control (0), y = event
+dat <- data.frame(
+  x = rep(c(0, 0, 1, 1), times = c(24, 4, 22, 0)),
+  y = rep(c(0, 1, 0, 1), times = c(24, 4, 22, 0))
+)
+```
+
+```{=html}
+<style>
+/* compact, slide-font tables (booktabs look) */
+.reveal table { font-size: 0.62em; line-height: 1.15; margin: 0.4em auto;
+  border-collapse: collapse; border-top: 2px solid #000; border-bottom: 2px solid #000; }
+.reveal table th, .reveal table td { padding: 0.15em 0.8em; border: none;
+  font-family: inherit; vertical-align: middle; }
+.reveal table thead tr:last-child th { border-bottom: 1px solid #000; }
+.reveal table tr.total td { border-top: 1px solid #000; }
+.reveal table th, .reveal table td { white-space: nowrap; }
+.reveal .big-tbl { display: flex; justify-content: center; align-items: center; min-height: 300px; }
+.reveal .big-tbl table { font-size: 1em; margin: 0; }
+.reveal .big-tbl.wide table { font-size: 0.85em; }
+.reveal table td.empty { background-color: #f4c7c3; font-weight: bold; }
+</style>
+```
+
+## Problem: separation {.smaller}
+
+For a binary outcome, *separation* occurs when the predictor splits the outcomes too cleanly.
+
+- **Complete separation**: all treated have no event and all controls have the event.
+- **Quasi-complete separation**: exactly one cell of a row is empty.
+
+. . .
+
+```{r}
+#| label: sep-types
+#| echo: false
+sep_tbl <- function(counts) {
+  d <- data.frame(
+    " " = c("Treatment", "Control"),
+    "No event" = counts[c(1, 3)],
+    "Event" = counts[c(2, 4)],
+    check.names = FALSE
+  )
+  k <- kable(d, format = "html", align = "lcc") |>
+    add_header_above(c(" " = 1, "Outcome" = 2), line = FALSE)
+  # highlight the empty cells that cause separation
+  gsub('<td style="text-align:center;">\\s*0\\s*</td>', '<td class="empty" style="text-align:center;">0</td>', k)
+}
+
+sep_block <- function(title, counts)
+  htmltools::div(style = "text-align:center;",
+    htmltools::strong(title),
+    htmltools::HTML(as.character(sep_tbl(counts))))
+
+htmltools::browsable(htmltools::div(class = "big-tbl", style = "gap:4rem;",
+  sep_block("Complete separation",       c(10, 0, 0, 10)),
+  sep_block("Quasi-complete separation", c(10, 0, 6, 4))
+))
+```
+
+## Example {.smaller}
+
+::: {.panel-tabset}
+
+## Data
+
+50 subjects: treatment vs control, binary event. The treatment seems highly effective!
+
+```{r}
+#| label: example-2x2
+#| echo: false
+tbl <- table(x = dat$x, y = dat$y)
+d <- as.data.frame.matrix(addmargins(tbl))[c("1", "0", "Sum"), ]
+d <- cbind(c("Treatment", "Control", "Total"), d)
+k <- kable(d, format = "html", row.names = FALSE,
+      col.names = c(" ", "No event", "Event", "Total"), align = "lccc") |>
+  add_header_above(c(" " = 1, "Outcome" = 2, " " = 1), line = FALSE) |>
+  row_spec(3, extra_css = "border-top: 1px solid;")
+htmltools::browsable(htmltools::div(class = "big-tbl", htmltools::HTML(as.character(k))))
+```
+
+The SAP specifies **logistic regression** to estimate the odds ratio of treatment vs control.
+
+## R output
+
+```{r}
+#| label: out-mle
+#| echo: true
+#| warning: true
+#| class-output: smaller
+m_glm <- glm(y ~ x, family = binomial, data = dat)
+summary(m_glm)
+```
+
+Typical signs of separation: huge estimate, huge standard error, no significance, and a warning about fitted probabilities of 0 or 1.
+
+:::
+
+## Checking for separation in R {.smaller}
+
+The `detectseparation` package checks the model.
+
+::: {.panel-tabset}
+
+## Simple model
+
+```{r}
+#| label: detect-simple
+#| echo: true
+library(detectseparation)
+glm(y ~ x, family = binomial, data = dat, method = "detect_separation")
+```
+
+## With more covariates
+
+Add three baseline covariates (simulated here for illustration):
+
+```{r}
+#| label: detect-multi
+#| echo: true
+#| warning: true
+set.seed(2026)
+dat2 <- transform(dat,
+  age = round(rnorm(50, 55, 10)), sex = rbinom(50, 1, 0.5), bmi = round(rnorm(50, 27, 4), 1))
+
+glm(y ~ x + age + sex + bmi, family = binomial, data = dat2, method = "detect_separation")
+```
+
+:::
+
+::: {.incremental}
+- `Separation: TRUE` flags the problem. For each coefficient, `0` = finite MLE, `Inf` / `-Inf` = infinite MLE.
+- The culprit is `x`: its log odds ratio runs to $-\infty$ because the treatment arm has no events.
+:::
+
+## Theory: the likelihood {.smaller}
+
+Simple logistic regression with binary treatment $X$ ($T$ = treatment, $C$ = control). Define the event probabilities
+
+$$
+\text{logit}\,P(Y = 1 \mid X = x) = \beta_0 + \beta x
+$$
+
+$$
+p_C = \text{expit}(\beta_0), \qquad p_T = \text{expit}(\beta_0 + \beta_1), \qquad \beta_1 = \text{log OR}.
+$$
+
+With $n_E$ = number of events and $n_{NE}$ = number of non-events per arm, the likelihood and log-likelihood are
+
+$$
+L(\beta_0, \beta_1) = p_C^{\,n_E^C}\,(1-p_C)^{\,n_{NE}^C}\;p_T^{\,n_E^T}\,(1-p_T)^{\,n_{NE}^T},
+\qquad
+\ell(\beta_0, \beta_1) = \log L(\beta_0, \beta_1).
+$$
+
+. . .
+
+Differentiating with respect to the treatment effect gives the score
+
+$$
+\frac{\partial \ell}{\partial \beta_1} = n_E^T\,(1 - p_T) - n_{NE}^T\,p_T .
+$$
+
+. . .
+
+In our data $n_E^T = 0$ and $n_{NE}^T = 22$, so $\partial \ell / \partial \beta_1 = -22\,p_T < 0$ **for every** $\beta_1$: the score never reaches zero, so there is no maximum.
+
+If at least one treated subject had an event, the score would vanish at $p_T = n_E^T / (n_E^T + n_{NE}^T)$, a finite solution.
+
+## Theory: likelihood shape {.smaller}
+
+::: {.panel-tabset}
+
+## Log-likelihood and score
+
+```{r}
+#| label: ll-score
+#| echo: false
+b <- seq(-8, 4, by = 0.05)
+d <- rbindlist(lapply(opts, function(k) data.table(
+  b = b, k = lab(k), ll = sapply(b, function(x) ll_fun(b0_hat, x, k)))))
+d[, actual := k == levels(k)[1]]
+d[, dl := dl_db1(b, as.integer(sub(".*= (\\d).*", "\\1", k)))]
+cols <- c(col_main[1], col_main[2:4])
+
+# two interactive panels (hover / zoom) with one shared vertical legend
+nm <- c("n<sub>E</sub><sup>T</sup> = 0 (our data)", paste0("n<sub>E</sub><sup>T</sup> = ", 1:3))
+mk <- function(y, ylab, first) {
+  pl <- plotly::plot_ly()
+  for (i in 1:4) {
+    di <- d[k == levels(k)[i]]
+    pl <- plotly::add_lines(pl, data = di, x = ~b, y = di[[y]], name = nm[i], legendgroup = nm[i],
+            showlegend = first, line = list(color = cols[i], width = if (i == 1) 4 else 2.5),
+            hovertemplate = paste0(nm[i], "<br>\u03b2\u2081 = %{x:.2f}<br>", ylab, " = %{y:.2f}<extra></extra>"))
+  }
+  pl
+}
+plotly::subplot(mk("ll", "log-lik.", TRUE), mk("dl", "score", FALSE),
+                nrows = 1, titleX = TRUE, titleY = TRUE, margin = 0.02) |>
+  plotly::layout(
+    width = 880, height = 380,
+    xaxis  = list(title = "\u03b2\u2081 (log odds ratio)", domain = c(0.08, 0.40), zeroline = FALSE),
+    xaxis2 = list(title = "\u03b2\u2081 (log odds ratio)", domain = c(0.56, 0.88), zeroline = FALSE),
+    yaxis  = list(title = "\u2113(\u03b2\u2080, \u03b2\u2081) (log-likelihood)"),
+    yaxis2 = list(title = "\u2202\u2113/\u2202\u03b2\u2081 (score)", zeroline = TRUE, zerolinecolor = "black"),
+    legend = list(orientation = "v", x = 0.91, y = 0.5, xanchor = "left"),
+    margin = list(t = 10)) |>
+  plotly::config(displayModeBar = FALSE)
+```
+
+Our data ($n_E^T = 0$, $n_{NE}^T = 22$) never reach a score of zero (no root); hypothetical $n_E^T = 1, 2, 3$ do (finite MLE). ($\beta_0$ fixed at the control-arm MLE.)
+
+## Firth penalty
+
+Augment the log-likelihood with half the log-determinant of the Fisher information $\mathcal{I}(\boldsymbol\beta)$ (equivalent to a Jeffreys prior): $\ell^*(\boldsymbol\beta) = \ell(\boldsymbol\beta) + \tfrac{1}{2}\log\left|\mathcal{I}(\boldsymbol\beta)\right|$
+
+```{r}
+#| label: plot-firth
+#| echo: false
+#| fig-width: 8
+#| fig-height: 4
+#| out-width: 640px
+#| out-height: 320px
+grid <- seq(-12, 3, by = 0.1)
+pd <- rbindlist(list(
+  data.table(b = grid, v = sapply(grid, prof_fun, nET = 0, pen = FALSE), m = "Standard log-likelihood"),
+  data.table(b = grid, v = sapply(grid, prof_fun, nET = 0, pen = TRUE),  m = "Firth penalized log-likelihood")
+))
+pd[, v := v - max(v), by = m]
+pd[, m := factor(m, levels = unique(m))]
+b_firth <- pd[m == levels(m)[2]][which.max(v), b]
+
+ggplot(pd, aes(b, v)) +
+  geom_line(colour = col_main[1], linewidth = 1.5) +
+  geom_vline(data = data.frame(m = factor(levels(pd$m)[2], levels = levels(pd$m)), b = b_firth),
+             aes(xintercept = b), linetype = "dashed") +
+  facet_wrap(~m, scales = "free_y", nrow = 1) +
+  labs(x = expression(beta[1]~"(log odds ratio)"), y = "Profile log-likelihood (relative to max.)") +
+  theme_bw(base_size = 14) + theme(panel.grid = element_blank())
+```
+
+The penalty bends the curve down for large $|\beta_1|$: a **finite maximum** (dashed), also removing the $O(n^{-1})$ bias of the MLE.
+
+:::
+
+## Solution: Firth regression in R {.smaller}
+
+```{r}
+#| label: out-firth
+#| echo: true
+m_firth   <- glm(y ~ x, family = binomial, data = dat, method = "brglmFit")  # brglm2
+m_logistf <- logistf(y ~ x, data = dat)                                      # logistf
+```
+
+```{r}
+#| label: compare
+#| echo: false
+b_mle <- coef(summary(m_glm))["x", ]
+b_brg <- coef(summary(m_firth))["x", ]
+b_lgf <- unname(coef(m_logistf)["x"])
+se_lgf <- unname(sqrt(diag(vcov(m_logistf)))["x"])
+ci_lgf <- unname(confint(m_logistf)["x", ])
+fmt <- function(x) formatC(x, digits = 3, format = "g")
+ci_txt <- function(lo, hi) paste0("(", fmt(exp(lo)), ", ", fmt(exp(hi)), ")")
+wald <- function(est, se) ci_txt(est - 1.96 * se, est + 1.96 * se)
+
+cmp <- data.frame(
+  Method = c("MLE", "Firth", "Firth"),
+  Package = c("base (<code>glm</code>)", "<code>brglm2</code>", "<code>logistf</code>"),
+  `log OR` = fmt(c(b_mle["Estimate"], b_brg["Estimate"], b_lgf)),
+  SE = fmt(c(b_mle["Std. Error"], b_brg["Std. Error"], se_lgf)),
+  OR = fmt(exp(c(b_mle["Estimate"], b_brg["Estimate"], b_lgf))),
+  `95% CI` = c(wald(b_mle["Estimate"], b_mle["Std. Error"]),
+               wald(b_brg["Estimate"], b_brg["Std. Error"]),
+               ci_txt(ci_lgf[1], ci_lgf[2])),
+  `CI type` = c("Wald", "Wald", "Profile"),
+  check.names = FALSE
+)
+htmltools::browsable(htmltools::div(class = "big-tbl wide",
+  htmltools::HTML(as.character(kable(cmp, format = "html", align = "llccccc",
+                                     row.names = FALSE, escape = FALSE)))))
+```
+
+The OR is now finite; the interval is wide and includes 1, reflecting how little information 4 events in 50 subjects carry.
+
+## Simulation setup {.smaller}
+
+$N_\text{sim} = 2{,}000$ datasets per scenario from
+
+$$
+\text{logit}\,P(Y_i = 1 \mid X_i) = \beta_0 + \beta X_i, \qquad X_i \sim \text{Bernoulli}(0.5), \qquad \beta = \log(1/3),
+$$
+
+with $\beta_0$ chosen to match a target prevalence $P(Y=1)$. Estimators: MLE (`glm`), Firth (`brglm2`), Firth (`logistf`).
+
+| Metric | Definition |
+|:--------------------------|:------------------------------------------------------|
+| **Quasi-complete separation** | One level of $X$ has a constant outcome |
+| **Near separation** | At least one $2\times2$ cell has $< 5$ subjects |
+| **Non-convergence** | $\lvert\hat\beta\rvert > 10$ or $\mathrm{SE}(\hat\beta) > 10$, or the fit fails (each method) |
+| **Bias, SE** | $\hat\beta - \beta$ and $\mathrm{SE}(\hat\beta)$, converged fits only |
+
+. . .
+
+Two scenarios: **(1)** varying sample size $n \in \{10, \dots, 500\}$ at 5% prevalence; **(2)** varying prevalence $1\%$ to $50\%$ at $n = 100$.
+
+## Results {.smaller}
+
+::: {.panel-tabset}
+
+## Separation
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4
+#| out-width: 900px
+#| out-height: 360px
+(plots1$separation + plots2$separation) + plot_layout(guides = "collect")
+```
+
+Left: varying sample size at 5% prevalence. Right: varying prevalence at $n = 100$. MLE non-convergence and quasi-complete separation overlap completely.
+
+## Bias and SE
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4
+#| out-width: 900px
+#| out-height: 360px
+(plots1$bias + plots1$se) + plot_layout(guides = "collect")
+```
+
+Varying sample size at 5% prevalence; converged fits only.
+
+:::
+
+## Discussion {.smaller}
+
+::: {.incremental}
+- **The MLE fails often.** At 5% prevalence quasi-complete separation (and MLE failure) occurred in **56%** of datasets at $n = 50$ and **28%** at $n = 100$.
+- **Firth reduces bias.** Among converged fits at $n = 100$ and 5% prevalence, bias in the log OR was **0.28 (MLE)** vs **0.08 (Firth)**. Firth SEs were somewhat larger in the smallest samples.
+- **No penalty in larger samples.** Once separation is rare, MLE and Firth are essentially identical.
+- **Packages agree.** `brglm2` and `logistf` gave similar estimates.
+:::
+
+## Recommendation & software {.smaller}
+
+::: {.columns}
+
+::: {.column width="50%"}
+::: {.fragment}
+**Recommendation**: prespecify Firth regression when separation is plausible (small sample, rare outcome). It performed no worse than the MLE when events were not rare.
+:::
+
+::: {.fragment}
+**SAP wording**
+See full tutorial: <https://swissclinicaltrialorganisation.github.io/stats_platform/firth.html>
+:::
+
+::: {.fragment}
+**Template code**
+
+```r
+library(logistf)
+fit <- logistf(outcome ~ treatment + covariate1,
+               data = dat)
+exp(cbind(OR = coef(fit), confint(fit)))
+```
+:::
+:::
+
+::: {.column width="50%"}
+::: {.fragment}
+**Software**
+
+- `logistf`: profile-likelihood CIs and tests.
+- `brglm2`: `glm(..., method = "brglmFit")`, any GLM (Wald CIs).
+- `coxphf`: Firth for Cox regression.
+- `detectseparation`: check before you fit.
+:::
+:::
+
+:::
+
+
