@@ -2,7 +2,9 @@
 title: "Firth logistic regression"
 subtitle: "Handling separation and rare events in small trials"
 author: "Ainesh Sewak"
-format: ctupres-revealjs
+format:
+  ctupres-revealjs:
+    css: scto-logo.css
 footer: |
         Tutorial: [SCTO Statistics & Methodology platform](https://swissclinicaltrialorganisation.github.io/stats_platform/firth.html) --
         Code on [GitHub](https://github.com/SwissClinicalTrialOrganisation/stats_platform/blob/main/firth.qmd)
@@ -24,6 +26,8 @@ library(brglm2)
 library(logistf)
 library(detectseparation)
 library(patchwork)
+library(plotly)
+library(htmltools)
 
 source("firth/firth_plots.R")   # simulation figures (plots1, plots2)
 source("firth/lik_helpers.R")   # likelihood helpers, unibeGreenS colour
@@ -45,6 +49,7 @@ dat <- data.frame(
 .reveal table thead tr:last-child th { border-bottom: 1px solid #000; }
 .reveal table tr.total td { border-top: 1px solid #000; }
 .reveal table th, .reveal table td { white-space: nowrap; }
+.reveal .html-widget { margin: 0 auto; }
 .reveal .big-tbl { display: flex; justify-content: center; align-items: center; min-height: 300px; }
 .reveal .big-tbl table { font-size: 1em; margin: 0; }
 .reveal .big-tbl.wide table { font-size: 0.85em; }
@@ -78,11 +83,11 @@ sep_tbl <- function(counts) {
 }
 
 sep_block <- function(title, counts)
-  htmltools::div(style = "text-align:center;",
-    htmltools::strong(title),
-    htmltools::HTML(as.character(sep_tbl(counts))))
+  div(style = "text-align:center;",
+    strong(title),
+    HTML(as.character(sep_tbl(counts))))
 
-htmltools::browsable(htmltools::div(class = "big-tbl", style = "gap:4rem;",
+browsable(div(class = "big-tbl", style = "gap:4rem;",
   sep_block("Complete separation",       c(10, 0, 0, 10)),
   sep_block("Quasi-complete separation", c(10, 0, 6, 4))
 ))
@@ -106,7 +111,7 @@ k <- kable(d, format = "html", row.names = FALSE,
       col.names = c(" ", "No event", "Event", "Total"), align = "lccc") |>
   add_header_above(c(" " = 1, "Outcome" = 2, " " = 1), line = FALSE) |>
   row_spec(3, extra_css = "border-top: 1px solid;")
-htmltools::browsable(htmltools::div(class = "big-tbl", htmltools::HTML(as.character(k))))
+browsable(div(class = "big-tbl", HTML(as.character(k))))
 ```
 
 The SAP specifies **logistic regression** to estimate the odds ratio of treatment vs control.
@@ -193,9 +198,9 @@ $$
 
 . . .
 
-In our data $n_E^T = 0$ and $n_{NE}^T = 22$, so $\partial \ell / \partial \beta_1 = -22\,p_T < 0$ **for every** $\beta_1$: the score never reaches zero, so there is no maximum.
+In our data $n_E^T = 0$ and $n_{NE}^T = 22$, so $\partial \ell / \partial \beta_1 = -22\,p_T < 0$ **for every** $\beta_1$.
 
-If at least one treated subject had an event, the score would vanish at $p_T = n_E^T / (n_E^T + n_{NE}^T)$, a finite solution.
+<!--If at least one treated subject had an event, the score would vanish at $p_T = n_E^T / (n_E^T + n_{NE}^T)$, a finite solution.-->
 
 ## Theory: likelihood shape {.smaller}
 
@@ -206,7 +211,7 @@ If at least one treated subject had an event, the score would vanish at $p_T = n
 ```{r}
 #| label: ll-score
 #| echo: false
-b <- seq(-8, 4, by = 0.05)
+b <- seq(-10, 5, by = 0.05)
 d <- rbindlist(lapply(opts, function(k) data.table(
   b = b, k = lab(k), ll = sapply(b, function(x) ll_fun(b0_hat, x, k)))))
 d[, actual := k == levels(k)[1]]
@@ -214,31 +219,39 @@ d[, dl := dl_db1(b, as.integer(sub(".*= (\\d).*", "\\1", k)))]
 cols <- c(col_main[1], col_main[2:4])
 
 # two interactive panels (hover / zoom) with one shared vertical legend
-nm <- c("n<sub>E</sub><sup>T</sup> = 0 (our data)", paste0("n<sub>E</sub><sup>T</sup> = ", 1:3))
+nm <- c("0 (our data)", as.character(1:3))   # legend title carries n<sub>E</sub><sup>T</sup>
 mk <- function(y, ylab, first) {
-  pl <- plotly::plot_ly()
+  pl <- plot_ly()
   for (i in 1:4) {
     di <- d[k == levels(k)[i]]
-    pl <- plotly::add_lines(pl, data = di, x = ~b, y = di[[y]], name = nm[i], legendgroup = nm[i],
+    pl <- add_lines(pl, data = di, x = ~b, y = di[[y]], name = nm[i], legendgroup = nm[i],
             showlegend = first, line = list(color = cols[i], width = if (i == 1) 4 else 2.5),
-            hovertemplate = paste0(nm[i], "<br>\u03b2\u2081 = %{x:.2f}<br>", ylab, " = %{y:.2f}<extra></extra>"))
+            hovertemplate = paste0("n<sub>E</sub><sup>T</sup> = ", nm[i], "<br>\u03b2\u2081 = %{x:.2f}<br>", ylab, " = %{y:.2f}<extra></extra>"))
   }
   pl
 }
-plotly::subplot(mk("ll", "log-lik.", TRUE), mk("dl", "score", FALSE),
+pl_out <- subplot(mk("ll", "log-lik.", TRUE), mk("dl", "score", FALSE),
                 nrows = 1, titleX = TRUE, titleY = TRUE, margin = 0.02) |>
-  plotly::layout(
-    width = 880, height = 380,
-    xaxis  = list(title = "\u03b2\u2081 (log odds ratio)", domain = c(0.08, 0.40), zeroline = FALSE),
-    xaxis2 = list(title = "\u03b2\u2081 (log odds ratio)", domain = c(0.56, 0.88), zeroline = FALSE),
-    yaxis  = list(title = "\u2113(\u03b2\u2080, \u03b2\u2081) (log-likelihood)"),
-    yaxis2 = list(title = "\u2202\u2113/\u2202\u03b2\u2081 (score)", zeroline = TRUE, zerolinecolor = "black"),
-    legend = list(orientation = "v", x = 0.91, y = 0.5, xanchor = "left"),
-    margin = list(t = 10)) |>
-  plotly::config(displayModeBar = FALSE)
+  layout(
+    autosize = TRUE,
+    xaxis  = list(title = "\u03b2\u2081 (log odds ratio)", domain = c(0, 0.41), zeroline = FALSE,
+                  range = c(-10, 5), tick0 = -10, dtick = 2, gridcolor = "#e5e5e5"),
+    xaxis2 = list(title = "\u03b2\u2081 (log odds ratio)", domain = c(0.50, 0.86), zeroline = FALSE,
+                  range = c(-10, 5), tick0 = -10, dtick = 2, gridcolor = "#e5e5e5"),
+    yaxis  = list(title = "\u2113(\u03b2\u2080, \u03b2\u2081) (log-likelihood)", zeroline = FALSE,
+                  range = c(-70, 0), tick0 = -70, dtick = 10, gridcolor = "#e5e5e5"),
+    yaxis2 = list(title = "\u2202\u2113/\u2202\u03b2\u2081 (score)", zeroline = TRUE, zerolinecolor = "black",
+                  range = c(-25, 10), tick0 = -25, dtick = 5, gridcolor = "#e5e5e5"),
+    legend = list(orientation = "v", x = 0.88, y = 0.5, xanchor = "left",
+                  title = list(text = "n<sub>E</sub><sup>T</sup>")),
+    margin = list(t = 10, r = 0)) |>
+  config(displayModeBar = FALSE)
+pl_out$width <- 1000
+pl_out$height <- 400   # size the widget container itself
+pl_out
 ```
 
-Our data ($n_E^T = 0$, $n_{NE}^T = 22$) never reach a score of zero (no root); hypothetical $n_E^T = 1, 2, 3$ do (finite MLE). ($\beta_0$ fixed at the control-arm MLE.)
+Our data ($n_E^T = 0$, $n_{NE}^T = 22$) never reach a score of zero (no root).
 
 ## Firth penalty
 
@@ -306,8 +319,8 @@ cmp <- data.frame(
   `CI type` = c("Wald", "Wald", "Profile"),
   check.names = FALSE
 )
-htmltools::browsable(htmltools::div(class = "big-tbl wide",
-  htmltools::HTML(as.character(kable(cmp, format = "html", align = "llccccc",
+browsable(div(class = "big-tbl wide",
+  HTML(as.character(kable(cmp, format = "html", align = "llccccc",
                                      row.names = FALSE, escape = FALSE)))))
 ```
 
@@ -332,7 +345,10 @@ with $\beta_0$ chosen to match a target prevalence $P(Y=1)$. Estimators: MLE (`g
 
 . . .
 
-Two scenarios: **(1)** varying sample size $n \in \{10, \dots, 500\}$ at 5% prevalence; **(2)** varying prevalence $1\%$ to $50\%$ at $n = 100$.
+Two scenarios:
+
+1. Varying sample size $n \in \{10, \dots, 500\}$ at 5% prevalence.
+2. Varying prevalence $1\%$ to $50\%$ at $n = 100$.
 
 ## Results {.smaller}
 
