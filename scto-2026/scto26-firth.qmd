@@ -1,7 +1,9 @@
 ---
 title: "Firth logistic regression"
 subtitle: "Handling separation and rare events in small trials"
-author: "Ainesh Sewak"
+author:
+  - name: "Ainesh Sewak"
+    affiliation: "DCR Bern"
 format:
   ctupres-revealjs:
     css: scto-logo.css
@@ -173,7 +175,7 @@ glm(y ~ x + age + sex + bmi, family = binomial, data = dat2, method = "detect_se
 Simple logistic regression with binary treatment $X$ ($T$ = treatment, $C$ = control). Define the event probabilities
 
 $$
-\text{logit}\,P(Y = 1 \mid X = x) = \beta_0 + \beta x
+\text{logit}\,P(Y = 1 \mid X = x) = \beta_0 + \beta_1 x
 $$
 
 $$
@@ -225,7 +227,7 @@ mk <- function(y, ylab, first) {
   for (i in 1:4) {
     di <- d[k == levels(k)[i]]
     pl <- add_lines(pl, data = di, x = ~b, y = di[[y]], name = nm[i], legendgroup = nm[i],
-            showlegend = first, line = list(color = cols[i], width = if (i == 1) 4 else 2.5),
+            showlegend = first, visible = if (i == 1) TRUE else "legendonly", line = list(color = cols[i], width = if (i == 1) 4 else 2.5),
             hovertemplate = paste0("n<sub>E</sub><sup>T</sup> = ", nm[i], "<br>\u03b2\u2081 = %{x:.2f}<br>", ylab, " = %{y:.2f}<extra></extra>"))
   }
   pl
@@ -233,7 +235,7 @@ mk <- function(y, ylab, first) {
 pl_out <- subplot(mk("ll", "log-lik.", TRUE), mk("dl", "score", FALSE),
                 nrows = 1, titleX = TRUE, titleY = TRUE, margin = 0.02) |>
   layout(
-    autosize = TRUE,
+    autosize = FALSE, width = 1000, height = 400,
     xaxis  = list(title = "\u03b2\u2081 (log odds ratio)", domain = c(0, 0.41), zeroline = FALSE,
                   range = c(-10, 5), tick0 = -10, dtick = 2, gridcolor = "#e5e5e5"),
     xaxis2 = list(title = "\u03b2\u2081 (log odds ratio)", domain = c(0.50, 0.86), zeroline = FALSE,
@@ -255,8 +257,15 @@ Our data ($n_E^T = 0$, $n_{NE}^T = 22$) never reach a score of zero (no root).
 
 ## Firth penalty
 
-Augment the log-likelihood with half the log-determinant of the Fisher information $\mathcal{I}(\boldsymbol\beta)$ (equivalent to a Jeffreys prior): $\ell^*(\boldsymbol\beta) = \ell(\boldsymbol\beta) + \tfrac{1}{2}\log\left|\mathcal{I}(\boldsymbol\beta)\right|$
+Augment the log-likelihood with half the log-determinant of the Fisher information $\mathcal{I}(\boldsymbol\beta)$ (equivalent to a Jeffreys prior): 
 
+::: {style="margin-top: -1em;"}
+$$
+\ell^*(\boldsymbol\beta) = \ell(\boldsymbol\beta) + \tfrac{1}{2}\log\left|\mathcal{I}(\boldsymbol\beta)\right|
+$$
+:::
+
+::: {style="margin-top: -1em;"}
 ```{r}
 #| label: plot-firth
 #| echo: false
@@ -281,8 +290,12 @@ ggplot(pd, aes(b, v)) +
   labs(x = expression(beta[1]~"(log odds ratio)"), y = "Profile log-likelihood (relative to max.)") +
   theme_bw(base_size = 14) + theme(panel.grid = element_blank())
 ```
+:::
 
-The penalty bends the curve down for large $|\beta_1|$: a **finite maximum** (dashed), also removing the $O(n^{-1})$ bias of the MLE.
+::: {style="margin-top: -1.5em;"}
+- The penalty bends the curve down for large $|\beta_1|$ to a **finite maximum** (dashed).
+- It also removes the $O(n^{-1})$ bias of the MLE.
+:::
 
 :::
 
@@ -291,8 +304,11 @@ The penalty bends the curve down for large $|\beta_1|$: a **finite maximum** (da
 ```{r}
 #| label: out-firth
 #| echo: true
-m_firth   <- glm(y ~ x, family = binomial, data = dat, method = "brglmFit")  # brglm2
-m_logistf <- logistf(y ~ x, data = dat)                                      # logistf
+# brglm2
+m_firth   <- glm(y ~ x, family = binomial, data = dat, method = "brglmFit")
+
+# logistf
+m_logistf <- logistf(y ~ x, data = dat)                                      
 ```
 
 ```{r}
@@ -319,29 +335,38 @@ cmp <- data.frame(
   `CI type` = c("Wald", "Wald", "Profile"),
   check.names = FALSE
 )
-browsable(div(class = "big-tbl wide",
+browsable(div(class = "big-tbl wide", style = "min-height: 220px;",
   HTML(as.character(kable(cmp, format = "html", align = "llccccc",
                                      row.names = FALSE, escape = FALSE)))))
 ```
 
-The OR is now finite; the interval is wide and includes 1, reflecting how little information 4 events in 50 subjects carry.
+- The OR is now finite. 
+- The interval is wide and includes 1. This show little information 4 events in 50 subjects carry.
+- `brglm2` provides Wald CIs.
+- `logistf` provides penalized profile-likelihood CIs.
 
 ## Simulation setup {.smaller}
 
 $N_\text{sim} = 2{,}000$ datasets per scenario from
 
 $$
-\text{logit}\,P(Y_i = 1 \mid X_i) = \beta_0 + \beta X_i, \qquad X_i \sim \text{Bernoulli}(0.5), \qquad \beta = \log(1/3),
+\text{logit}\,P(Y_i = 1 \mid X_i) = \beta_0 + \beta_1 X_i, \qquad X_i \sim \text{Bernoulli}(0.5), \qquad \beta = \log(1/3),
 $$
 
-with $\beta_0$ chosen to match a target prevalence $P(Y=1)$. Estimators: MLE (`glm`), Firth (`brglm2`), Firth (`logistf`).
+with $\beta_0$ chosen to match a target prevalence $P(Y=1)$.
+
+Estimators: MLE (`glm`), Firth (`brglm2`), Firth (`logistf`).
+
+::: {style="font-size: 1.2em;margin-top: 1.5em;margin-bottom: 1em"}
 
 | Metric | Definition |
 |:--------------------------|:------------------------------------------------------|
-| **Quasi-complete separation** | One level of $X$ has a constant outcome |
-| **Near separation** | At least one $2\times2$ cell has $< 5$ subjects |
+| [**Quasi-complete separation**]{style="color: #bbb;"} | [One level of $X$ has a constant outcome]{style="color: #bbb;"} |
+| [**Near separation**]{style="color: #bbb;"} | [At least one $2\times2$ cell has $< 5$ subjects]{style="color: #bbb;"} |
 | **Non-convergence** | $\lvert\hat\beta\rvert > 10$ or $\mathrm{SE}(\hat\beta) > 10$, or the fit fails (each method) |
 | **Bias, SE** | $\hat\beta - \beta$ and $\mathrm{SE}(\hat\beta)$, converged fits only |
+
+:::
 
 . . .
 
@@ -357,36 +382,41 @@ Two scenarios:
 ## Separation
 
 ```{r}
-#| fig-width: 10
+#| fig-width: 11
 #| fig-height: 4
-#| out-width: 900px
-#| out-height: 360px
-(plots1$separation + plots2$separation) + plot_layout(guides = "collect")
+#| out-width: 1150px
+((plots1$separation + theme(plot.margin = margin(0, 6, 0, 0))) +
+ (plots2$separation + theme(plot.margin = margin(0, 0, 0, 6)))) +
+  plot_layout(guides = "collect") +
+  plot_annotation(theme = theme(plot.margin = margin(0, 0, 0, 0)))  # 6pt each side = gap between plots
 ```
 
-Left: varying sample size at 5% prevalence. Right: varying prevalence at $n = 100$. MLE non-convergence and quasi-complete separation overlap completely.
+Left: varying sample size at 5% prevalence. 
+Right: varying prevalence at $n = 100$.
 
 ## Bias and SE
 
 ```{r}
-#| fig-width: 10
+#| fig-width: 11
 #| fig-height: 4
-#| out-width: 900px
-#| out-height: 360px
-(plots1$bias + plots1$se) + plot_layout(guides = "collect")
+#| out-width: 1150px
+((plots1$bias + theme(plot.margin = margin(0, 6, 0, 0))) +
+ (plots1$se + theme(plot.margin = margin(0, 0, 0, 6)))) +
+  plot_layout(guides = "collect") +
+  plot_annotation(theme = theme(plot.margin = margin(0, 0, 0, 0)))  # 6pt each side = gap between plots
 ```
 
-Varying sample size at 5% prevalence; converged fits only.
+Varying sample size at 5% prevalence. Note: converged fits only.
 
 :::
 
 ## Discussion {.smaller}
 
 ::: {.incremental}
-- **The MLE fails often.** At 5% prevalence quasi-complete separation (and MLE failure) occurred in **56%** of datasets at $n = 50$ and **28%** at $n = 100$.
-- **Firth reduces bias.** Among converged fits at $n = 100$ and 5% prevalence, bias in the log OR was **0.28 (MLE)** vs **0.08 (Firth)**. Firth SEs were somewhat larger in the smallest samples.
-- **No penalty in larger samples.** Once separation is rare, MLE and Firth are essentially identical.
-- **Packages agree.** `brglm2` and `logistf` gave similar estimates.
+- The MLE fails often. At 5% prevalence quasi-complete separation (and MLE failure) occurred in **56%** of datasets at $n = 50$ and **28%** at $n = 100$.
+- Firth reduces bias. Among converged fits at $n = 100$ and 5% prevalence, bias in the log OR was **0.28 (MLE)** vs **0.08 (Firth)**.
+- Once separation is rare, MLE and Firth are essentially identical.
+- Packages agree. `brglm2` and `logistf` gave similar estimates.
 :::
 
 ## Recommendation & software {.smaller}
@@ -395,7 +425,7 @@ Varying sample size at 5% prevalence; converged fits only.
 
 ::: {.column width="50%"}
 ::: {.fragment}
-**Recommendation**: prespecify Firth regression when separation is plausible (small sample, rare outcome). It performed no worse than the MLE when events were not rare.
+**Recommendation**: prespecify Firth regression when separation.
 :::
 
 ::: {.fragment}
@@ -407,10 +437,12 @@ See full tutorial: <https://swissclinicaltrialorganisation.github.io/stats_platf
 **Template code**
 
 ```r
-library(logistf)
-fit <- logistf(outcome ~ treatment + covariate1,
-               data = dat)
-exp(cbind(OR = coef(fit), confint(fit)))
+library("logistf")
+logistf(outcome ~ treatment + cov1, data = dat)
+
+library("brglm2")
+glm(outcome ~ treatment + cov1, data = dat,
+  family = binomial, method = "brglmFit")
 ```
 :::
 :::
@@ -419,10 +451,11 @@ exp(cbind(OR = coef(fit), confint(fit)))
 ::: {.fragment}
 **Software**
 
-- `logistf`: profile-likelihood CIs and tests.
-- `brglm2`: `glm(..., method = "brglmFit")`, any GLM (Wald CIs).
-- `coxphf`: Firth for Cox regression.
 - `detectseparation`: check before you fit.
+- `logistf`: profile-likelihood CIs and tests.
+- `brglm2`: Wald CIs but works on any GLM.
+- `coxphf`: Firth for Cox regression.
+
 :::
 :::
 
